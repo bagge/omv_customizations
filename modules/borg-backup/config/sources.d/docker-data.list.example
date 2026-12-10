@@ -1,0 +1,5 @@
+# Compose definitions and persistent bind mounts. Do not add all of
+# /var/lib/docker.
+/srv/dev-disk-by-uuid-SOURCE-UUID/appdata
+/srv/dev-disk-by-uuid-SOURCE-UUID/compose
+

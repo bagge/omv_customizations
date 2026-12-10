@@ -1,0 +1,30 @@
+# Values are literal text. Quotes and shell expansion are not supported.
+BORG_COMMAND=/usr/local/bin/borg-1.4
+ARCHIVE_PREFIX=nas
+COMPRESSION=lz4
+
+SOURCE_LIST_DIR=/etc/omv-customizations/borg-backup/sources.d
+PATTERN_DIR=/etc/omv-customizations/borg-backup/patterns
+HOOK_DIR=/etc/omv-customizations/borg-backup/hooks
+
+INVENTORY_ENABLED=true
+INVENTORY_DIR=/var/lib/omv-customizations/borg-backup/inventory
+
+# Keep false until prune --dry-run output has been reviewed for both disks.
+PRUNE_ENABLED=false
+KEEP_DAILY=14
+KEEP_WEEKLY=8
+KEEP_MONTHLY=12
+KEEP_YEARLY=3
+COMPACT_INTERVAL_DAYS=30
+
+MIN_FREE_PERCENT=10
+ROTATION_DAYS=14
+REMINDER_REPEAT_DAYS=1
+CHECK_MAX_DURATION=1800
+
+MAIL_TO=root
+MAIL_FROM=
+MAIL_ON_SUCCESS=false
+SENDMAIL_PATH=/usr/sbin/sendmail
+

@@ -1,0 +1,16 @@
+[Unit]
+Description=Check whether the Borg backup disk is due for rotation
+ConditionPathExists=/etc/omv-customizations/borg-backup/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-rotation
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+UMask=0077
+

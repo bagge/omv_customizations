@@ -1,0 +1,8 @@
+# Reproducible Docker runtime state should not be selected as a source. These
+# rules also protect against accidentally selecting a parent directory.
+- sh:**/docker/overlay2/**
+- sh:**/docker/image/**
+- sh:**/docker/containers/*/*-json.log
+- sh:**/docker/buildkit/**
+- sh:**/docker/tmp/**
+

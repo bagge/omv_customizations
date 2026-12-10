@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Borg disk rotation reminders daily
+
+[Timer]
+OnCalendar=*-*-* 12:00:00
+Persistent=true
+Unit=omv-customizations-borg-rotation.service
+
+[Install]
+WantedBy=timers.target
+

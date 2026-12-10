@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Plex already creates scheduled SQLite backups. A site-specific version of
+# this hook may briefly stop only the Plex container, copy the current database
+# files to a staging source, then immediately restart Plex. Do not leave Plex
+# stopped for the full Borg run.
+
+exit 0
+

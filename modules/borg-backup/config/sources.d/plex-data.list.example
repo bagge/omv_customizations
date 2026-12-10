@@ -1,0 +1,3 @@
+# Plex application data, not media already listed as a shared folder.
+/srv/dev-disk-by-uuid-SOURCE-UUID/appdata/plex
+

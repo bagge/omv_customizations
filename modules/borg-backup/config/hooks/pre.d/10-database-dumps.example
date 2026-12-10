@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Copy this file without the .example suffix, configure application-specific
+# dump commands and make it executable. Write dumps outside live database data,
+# preferably below a configured source directory. Never copy active database
+# files as a substitute for a supported dump operation.
+
+exit 0
+

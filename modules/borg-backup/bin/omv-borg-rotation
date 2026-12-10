@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$PROJECT_ROOT/lib/shell/notify.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+main() {
+    require_root
+    load_main_config
+
+    local current_file=$STATE_DIR/rotation/current-disk
+    local active_file=$STATE_DIR/rotation/active-since
+    local reminder_file=$STATE_DIR/rotation/last-reminder
+    local reminder_disk_file=$STATE_DIR/rotation/last-reminder-disk
+    local current active now last_reminder=0 last_disk= due_seconds repeat_seconds
+
+    if [[ ! -f $current_file || ! -f $active_file ]]; then
+        log WARN "No successful backup rotation has been recorded yet"
+        return 0
+    fi
+    IFS= read -r current < "$current_file"
+    active=$(read_timestamp "$active_file") || fatal "Invalid rotation active-since state"
+    now=${OMV_BORG_NOW_EPOCH:-$(date +%s)}
+    due_seconds=$((ROTATION_DAYS * 86400))
+    repeat_seconds=$((REMINDER_REPEAT_DAYS * 86400))
+
+    if ((now - active < due_seconds)); then
+        log INFO "Rotation is not yet due for $current"
+        return 0
+    fi
+
+    if last_value=$(read_timestamp "$reminder_file" 2>/dev/null); then
+        last_reminder=$last_value
+    fi
+    [[ -f $reminder_disk_file ]] && IFS= read -r last_disk < "$reminder_disk_file"
+    if [[ $last_disk == "$current" ]] && ((now - last_reminder < repeat_seconds)); then
+        log INFO "Rotation reminder for $current was already sent recently"
+        return 0
+    fi
+
+    send_notification "[OMV backup] rotate disk $current" \
+        "Backup disk $current has been active since $(date --date="@$active" --iso-8601=seconds).
+
+The configured $ROTATION_DAYS-day rotation interval has elapsed. Connect the other configured backup disk. The rotation is recorded only after that disk completes a successful backup."
+    atomic_write "$reminder_file" "$now"
+    atomic_write "$reminder_disk_file" "$current"
+    log INFO "Sent rotation reminder for $current"
+}
+
+main "$@"
+

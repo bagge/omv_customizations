@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 022
+
+PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+TARGET_ROOT=/
+DRY_RUN=false
+
+usage() {
+    printf 'Usage: %s [--dry-run] [--root ABSOLUTE_PATH]\n' "$(basename -- "$0")"
+}
+
+copy_file() {
+    local mode=$1 source=$2 destination=$3
+    if [[ $DRY_RUN == true ]]; then
+        printf 'install -D -m %s %s %s\n' "$mode" "$source" "$TARGET_ROOT$destination"
+    else
+        install -D -m "$mode" "$source" "$TARGET_ROOT$destination"
+    fi
+}
+
+main() {
+    while (($#)); do
+        case $1 in
+            --dry-run) DRY_RUN=true ;;
+            --root)
+                (($# >= 2)) || { usage >&2; return 2; }
+                TARGET_ROOT=$2
+                shift
+                ;;
+            -h|--help) usage; return 0 ;;
+            *) usage >&2; printf 'Unknown argument: %s\n' "$1" >&2; return 2 ;;
+        esac
+        shift
+    done
+    [[ $TARGET_ROOT == /* ]] || { printf 'Target root must be absolute\n' >&2; return 2; }
+    TARGET_ROOT=${TARGET_ROOT%/}
+    [[ -n $TARGET_ROOT ]] || TARGET_ROOT=/
+    if [[ $TARGET_ROOT == / && $DRY_RUN != true && $EUID -ne 0 ]]; then
+        printf 'Installing to / requires root\n' >&2
+        return 1
+    fi
+
+    local file relative
+    while IFS= read -r -d '' file; do
+        relative=${file#"$PROJECT_ROOT/"}
+        copy_file 0755 "$file" "/usr/local/libexec/omv-customizations/$relative"
+    done < <(find "$PROJECT_ROOT/modules" -path '*/bin/*' -type f -print0)
+
+    while IFS= read -r -d '' file; do
+        relative=${file#"$PROJECT_ROOT/"}
+        copy_file 0644 "$file" "/usr/local/libexec/omv-customizations/$relative"
+    done < <(find "$PROJECT_ROOT/lib" "$PROJECT_ROOT/modules" -path '*/lib/*' -type f -print0)
+
+    while IFS= read -r -d '' file; do
+        copy_file 0644 "$file" "/etc/systemd/system/$(basename -- "$file")"
+    done < <(find "$PROJECT_ROOT/modules/borg-backup/systemd" -type f -print0)
+
+    copy_file 0644 "$PROJECT_ROOT/modules/borg-backup/README.md" /usr/local/share/doc/omv-customizations/borg-backup/README.md
+    while IFS= read -r -d '' file; do
+        copy_file 0644 "$file" "/usr/local/share/doc/omv-customizations/borg-backup/$(basename -- "$file")"
+    done < <(find "$PROJECT_ROOT/modules/borg-backup/docs" -type f -print0)
+
+    while IFS= read -r -d '' file; do
+        relative=${file#"$PROJECT_ROOT/modules/borg-backup/config/"}
+        copy_file 0600 "$file" "/usr/local/share/omv-customizations/examples/borg-backup/$relative"
+    done < <(find "$PROJECT_ROOT/modules/borg-backup/config" -type f -print0)
+
+    if [[ $DRY_RUN == true ]]; then
+        printf 'Would run: systemctl daemon-reload\n'
+    elif [[ $TARGET_ROOT == / ]]; then
+        systemctl daemon-reload
+    fi
+    printf '%s\n' 'Installation complete. No timers were enabled and no active configuration was created.'
+}
+
+main "$@"
+

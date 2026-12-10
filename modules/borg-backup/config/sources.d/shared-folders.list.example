@@ -1,0 +1,4 @@
+# Use the real storage paths, not /export bind mounts.
+/srv/dev-disk-by-uuid-SOURCE-UUID/shared-folder-one
+/srv/dev-disk-by-uuid-SOURCE-UUID/shared-folder-two
+

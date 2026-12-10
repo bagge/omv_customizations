@@ -1,0 +1,24 @@
+[Unit]
+Description=Encrypted Borg backup to the connected rotation disk
+Documentation=file:/usr/local/share/doc/omv-customizations/borg-backup/operations.md
+After=local-fs.target docker.service
+Wants=local-fs.target
+ConditionPathExists=/etc/omv-customizations/borg-backup/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-backup
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=infinity
+

@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the encrypted Borg backup every day
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=omv-customizations-borg-backup.service
+
+[Install]
+WantedBy=timers.target
+

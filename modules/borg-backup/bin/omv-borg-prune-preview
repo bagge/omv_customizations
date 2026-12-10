@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    unmount_backup_disk || result=1
+    exit "$result"
+}
+trap cleanup EXIT
+
+main() {
+    require_root
+    load_main_config
+    mkdir -p -- "$STATE_DIR" "$RUNTIME_DIR"
+    exec 8> "$STATE_DIR/operation.lock"
+    flock -n 8 || fatal "Another Borg operation is already running"
+    prepare_repository
+
+    log INFO "Previewing retention for $DISK_ID; no archives will be deleted"
+    borg_run prune --dry-run --list \
+        --glob-archives "${ARCHIVE_PREFIX}-*" \
+        --keep-daily "$KEEP_DAILY" \
+        --keep-weekly "$KEEP_WEEKLY" \
+        --keep-monthly "$KEEP_MONTHLY" \
+        --keep-yearly "$KEEP_YEARLY" \
+        "$BORG_REPOSITORY"
+}
+
+main "$@"
+

@@ -1,0 +1,6 @@
+- sh:**/Plex Media Server/Cache/**
+- sh:**/Plex Media Server/Logs/**
+- sh:**/Plex Media Server/Crash Reports/**
+- sh:**/Plex Media Server/Codecs/**
+- sh:**/Plex Media Server/Media/localhost/*/Transcode/**
+

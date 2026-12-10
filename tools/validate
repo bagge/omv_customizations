@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+STAGE=
+
+main() {
+    local file
+    while IFS= read -r -d '' file; do
+        bash -n "$file"
+    done < <(find "$PROJECT_ROOT" -type f \( -name '*.sh' -o -path '*/bin/*' -o -path "$PROJECT_ROOT/tools/*" \) -print0)
+
+    local unit_stage
+    STAGE=$(mktemp -d)
+    trap 'rm -rf -- "$STAGE"' EXIT
+    unit_stage=$STAGE/units
+    mkdir -p "$unit_stage"
+    for file in "$PROJECT_ROOT/modules/borg-backup/systemd/"*; do
+        sed "s|/usr/local/libexec/omv-customizations|$PROJECT_ROOT|g" \
+            "$file" > "$unit_stage/$(basename -- "$file")"
+    done
+    SYSTEMD_UNIT_PATH="$unit_stage:" systemd-analyze verify \
+        "$unit_stage/"*.service "$unit_stage/"*.timer
+
+    "$PROJECT_ROOT/tools/install" --root "$STAGE" >/dev/null
+
+    test -x "$STAGE/usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-backup"
+    test -f "$STAGE/etc/systemd/system/omv-customizations-borg-backup.timer"
+    test ! -e "$STAGE/etc/omv-customizations/borg-backup/backup.conf"
+    printf '%s\n' 'Static validation passed.'
+}
+
+main "$@"

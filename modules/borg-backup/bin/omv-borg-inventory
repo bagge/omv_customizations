@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+
+OUTPUT=
+
+usage() {
+    printf 'Usage: %s --output DIRECTORY\n' "$(basename -- "$0")"
+}
+
+capture() {
+    local name=$1
+    shift
+    if command -v "$1" >/dev/null 2>&1; then
+        "$@" > "$OUTPUT/$name.txt" 2>&1 || log WARN "Inventory command failed: $*"
+    else
+        printf 'Command unavailable: %s\n' "$1" > "$OUTPUT/$name.txt"
+    fi
+}
+
+main() {
+    while (($#)); do
+        case $1 in
+            --output)
+                (($# >= 2)) || fatal "--output requires a value"
+                OUTPUT=$2
+                shift
+                ;;
+            -h|--help) usage; return 0 ;;
+            *) usage >&2; fatal "Unknown argument: $1" ;;
+        esac
+        shift
+    done
+    [[ $OUTPUT == /* ]] || fatal "Inventory output must be an absolute path"
+    [[ ! -L $OUTPUT ]] || fatal "Inventory output must not be a symlink"
+    mkdir -p -- "$OUTPUT"
+
+    date --iso-8601=seconds > "$OUTPUT/captured-at.txt"
+    hostnamectl > "$OUTPUT/hostnamectl.txt" 2>&1 || true
+    capture lsblk lsblk --fs --paths
+    capture findmnt findmnt --real
+    capture block-identifiers blkid
+    capture mdadm-detail mdadm --detail --scan --verbose
+    capture packages dpkg-query -W '-f=${binary:Package}\t${Version}\n'
+    capture omv-packages dpkg-query -W 'openmediavault*'
+    capture systemd-units systemctl list-unit-files --no-pager
+    capture network ip -details address show
+
+    if command -v docker >/dev/null 2>&1; then
+        local containers=()
+        capture docker-version docker version
+        capture docker-info docker info
+        capture docker-containers docker container ls --all --no-trunc
+        capture docker-images docker image ls --digests --no-trunc
+        capture docker-volumes docker volume ls
+        capture docker-networks docker network ls
+        mapfile -t containers < <(docker container ls --all --quiet)
+        if ((${#containers[@]} > 0)); then
+            docker inspect "${containers[@]}" > "$OUTPUT/docker-inspect.json" 2>&1 || true
+        else
+            printf '[]\n' > "$OUTPUT/docker-inspect.json"
+        fi
+    fi
+
+    if [[ -f /etc/openmediavault/config.xml ]]; then
+        install -m 600 /etc/openmediavault/config.xml "$OUTPUT/openmediavault-config.xml"
+    fi
+    if [[ -f /etc/mdadm/mdadm.conf ]]; then
+        install -m 600 /etc/mdadm/mdadm.conf "$OUTPUT/mdadm.conf"
+    fi
+    if [[ -f /etc/docker/daemon.json ]]; then
+        install -m 600 /etc/docker/daemon.json "$OUTPUT/docker-daemon.json"
+    fi
+    log INFO "Captured NAS inventory in $OUTPUT"
+}
+
+main "$@"

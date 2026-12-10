@@ -1,0 +1,22 @@
+[Unit]
+Description=Bounded integrity check of the connected Borg repository
+Documentation=file:/usr/local/share/doc/omv-customizations/borg-backup/operations.md
+After=local-fs.target
+ConditionPathExists=/etc/omv-customizations/borg-backup/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-check --bounded
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=infinity
+

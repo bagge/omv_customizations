@@ -1,0 +1,7 @@
+**/secrets/*
+*.passphrase
+*.borg-key
+*.borg-key.html
+*.borg-key.txt
+test-results/
+

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+ACTION=
+ARCHIVE=
+DESTINATION=
+DRY_RUN=false
+PATHS=()
+
+usage() {
+    cat <<'EOF'
+Usage:
+  omv-borg-restore list
+  omv-borg-restore contents --archive NAME
+  omv-borg-restore extract --archive NAME --destination EMPTY_DIR [--dry-run] [PATH ...]
+EOF
+}
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    unmount_backup_disk || result=1
+    exit "$result"
+}
+trap cleanup EXIT
+
+main() {
+    (($# > 0)) || { usage >&2; return 2; }
+    ACTION=$1
+    shift
+    while (($#)); do
+        case $1 in
+            --archive)
+                (($# >= 2)) || fatal "--archive requires a value"
+                ARCHIVE=$2
+                shift
+                ;;
+            --destination)
+                (($# >= 2)) || fatal "--destination requires a value"
+                DESTINATION=$2
+                shift
+                ;;
+            --dry-run) DRY_RUN=true ;;
+            -h|--help) usage; return 0 ;;
+            --) shift; PATHS+=("$@"); break ;;
+            -*) fatal "Unknown option: $1" ;;
+            *) PATHS+=("$1") ;;
+        esac
+        shift
+    done
+
+    require_root
+    load_main_config
+    mkdir -p -- "$STATE_DIR" "$RUNTIME_DIR"
+    exec 8> "$STATE_DIR/operation.lock"
+    flock -n 8 || fatal "Another Borg operation is already running"
+    prepare_repository
+
+    case $ACTION in
+        list)
+            borg_run list "$BORG_REPOSITORY"
+            ;;
+        contents)
+            [[ $ARCHIVE == "$ARCHIVE_PREFIX-"* ]] || fatal "Archive name is missing or outside the configured series"
+            borg_run list "$BORG_REPOSITORY::$ARCHIVE"
+            ;;
+        extract)
+            [[ $ARCHIVE == "$ARCHIVE_PREFIX-"* ]] || fatal "Archive name is missing or outside the configured series"
+            [[ $ARCHIVE != *::* && $ARCHIVE != */* ]] || fatal "Archive name contains unsafe characters"
+            [[ $DESTINATION == /* && $DESTINATION != / ]] || fatal "Destination must be an absolute non-root directory"
+            [[ -d $DESTINATION && ! -L $DESTINATION ]] || fatal "Destination must be an existing real directory"
+            local destination_real source source_real restore_path
+            destination_real=$(readlink -f -- "$DESTINATION")
+            [[ $destination_real != "$MOUNTPOINT" && $destination_real != "$MOUNTPOINT/"* ]] || \
+                fatal "Restore destination cannot be on the backup disk"
+            load_sources false
+            for source in "${SOURCES[@]}"; do
+                [[ -e $source ]] || continue
+                source_real=$(readlink -f -- "$source")
+                if [[ $destination_real == "$source_real" || $destination_real == "$source_real/"* ]]; then
+                    fatal "Restore destination cannot be inside configured source: $source"
+                fi
+            done
+            for restore_path in "${PATHS[@]}"; do
+                [[ $restore_path != /* && $restore_path != .. && $restore_path != ../* && $restore_path != */../* ]] || \
+                    fatal "Restore path is unsafe: $restore_path"
+            done
+            if find "$DESTINATION" -mindepth 1 -maxdepth 1 | grep -q .; then
+                fatal "Restore destination must be empty"
+            fi
+            local args=(extract --show-rc --list)
+            [[ $DRY_RUN == true ]] && args+=(--dry-run)
+            args+=("$BORG_REPOSITORY::$ARCHIVE" "${PATHS[@]}")
+            log INFO "Extracting into staging directory $DESTINATION"
+            (cd -- "$DESTINATION" && borg_run "${args[@]}")
+            ;;
+        *) usage >&2; fatal "Unknown action: $ACTION" ;;
+    esac
+}
+
+main "$@"

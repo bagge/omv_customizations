@@ -1,0 +1,8 @@
+DISK_ID=backup-b
+FS_UUID=66666666-7777-8888-9999-aaaaaaaaaaaa
+FS_TYPE=ext4
+DEVICE_PATH=/dev/disk/by-uuid/66666666-7777-8888-9999-aaaaaaaaaaaa
+REPOSITORY_PATH=borg/repository
+EXPECTED_REPOSITORY_ID=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+PASSPHRASE_FILE=/etc/omv-customizations/borg-backup/secrets/backup-b.passphrase
+

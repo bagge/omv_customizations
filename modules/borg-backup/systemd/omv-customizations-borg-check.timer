@@ -1,0 +1,12 @@
+[Unit]
+Description=Run a bounded Borg repository check weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 13:00:00
+RandomizedDelaySec=30m
+Persistent=true
+Unit=omv-customizations-borg-check.service
+
+[Install]
+WantedBy=timers.target
+

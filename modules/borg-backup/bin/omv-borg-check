@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$PROJECT_ROOT/lib/shell/notify.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+CHECK_KIND=bounded
+DRY_RUN=false
+NOTIFY_READY=false
+RUN_SUMMARY="Borg integrity check did not complete"
+
+usage() {
+    printf 'Usage: %s [--bounded|--latest-data|--full] [--dry-run]\n' "$(basename -- "$0")"
+}
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    unmount_backup_disk || result=1
+    if [[ $NOTIFY_READY == true && $result -ne 0 ]]; then
+        send_notification "[OMV backup check] FAILED on $(hostname)" \
+            "$RUN_SUMMARY
+
+Disk: ${DISK_ID:-not selected}
+Exit status: $result
+Inspect: journalctl -u omv-customizations-borg-check.service" || true
+    fi
+    exit "$result"
+}
+trap cleanup EXIT
+
+main() {
+    while (($#)); do
+        case $1 in
+            --bounded) CHECK_KIND=bounded ;;
+            --latest-data) CHECK_KIND=latest-data ;;
+            --full) CHECK_KIND=full ;;
+            --dry-run) DRY_RUN=true ;;
+            -h|--help) usage; return 0 ;;
+            *) usage >&2; fatal "Unknown argument: $1" ;;
+        esac
+        shift
+    done
+
+    require_root
+    load_main_config
+    NOTIFY_READY=true
+    mkdir -p -- "$STATE_DIR" "$RUNTIME_DIR"
+    exec 8> "$STATE_DIR/operation.lock"
+    flock -n 8 || fatal "Another Borg operation is already running"
+    prepare_repository
+
+    if [[ $DRY_RUN == true ]]; then
+        log INFO "Integrity-check dry-run completed preflight for $DISK_ID; Borg check was not run"
+        RUN_SUMMARY="Integrity-check preflight completed for $DISK_ID"
+        return 0
+    fi
+
+    local args=(check --show-rc)
+    case $CHECK_KIND in
+        bounded) args+=(--repository-only --max-duration "$CHECK_MAX_DURATION") ;;
+        latest-data) args+=(--archives-only --verify-data --last 1) ;;
+        full) args+=(--verify-data) ;;
+    esac
+    args+=("$BORG_REPOSITORY")
+
+    log INFO "Running $CHECK_KIND integrity check for $DISK_ID"
+    borg_run "${args[@]}"
+    atomic_write "$STATE_DIR/disks/$DISK_ID/last-check-$CHECK_KIND" \
+        "${OMV_BORG_NOW_EPOCH:-$(date +%s)}"
+    RUN_SUMMARY="$CHECK_KIND integrity check completed for $DISK_ID"
+    log INFO "$RUN_SUMMARY"
+}
+
+main "$@"
+

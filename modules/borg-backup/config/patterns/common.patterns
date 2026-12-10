@@ -1,0 +1,7 @@
+# Exclude common transient and trash content wherever it occurs.
+- sh:**/.Trash-*/**
+- sh:**/.cache/**
+- sh:**/lost+found/**
+- sh:**/*.tmp
+- sh:**/*~
+
