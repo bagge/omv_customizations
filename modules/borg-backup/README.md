@@ -18,6 +18,8 @@ other disk starts a new 14-day rotation interval.
 - Safe restore commands that extract only to an existing empty directory.
 - Fail-closed helpers for validating and logically detaching a backup disk, and
   for rescanning exactly one configured PCI/ATA bay after insertion.
+- Managed `/usr/local/sbin` links for the detach, detect, restore and
+  prune-preview operator commands.
 - Mock-based tests that require neither Borg nor real block devices.
 
 The module does not format disks, initialize repositories, repair corruption,

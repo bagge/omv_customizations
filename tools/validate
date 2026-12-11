@@ -5,7 +5,7 @@ PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 STAGE=
 
 main() {
-    local file
+    local file command_name expected_link
     while IFS= read -r -d '' file; do
         bash -n "$file"
     done < <(find "$PROJECT_ROOT" -type f \( -name '*.sh' -o -path '*/bin/*' -o -path "$PROJECT_ROOT/tools/*" \) -print0)
@@ -23,10 +23,24 @@ main() {
         "$unit_stage/"*.service "$unit_stage/"*.timer
 
     "$PROJECT_ROOT/tools/install" --root "$STAGE" >/dev/null
+    "$PROJECT_ROOT/tools/install" --root "$STAGE" >/dev/null
 
     test -x "$STAGE/usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-backup"
+    for command_name in omv-borg-detach omv-borg-detect omv-borg-restore \
+        omv-borg-prune-preview; do
+        expected_link=../libexec/omv-customizations/modules/borg-backup/bin/$command_name
+        test -L "$STAGE/usr/local/sbin/$command_name"
+        test "$(readlink -- "$STAGE/usr/local/sbin/$command_name")" = "$expected_link"
+    done
     test -f "$STAGE/etc/systemd/system/omv-customizations-borg-backup.timer"
     test ! -e "$STAGE/etc/omv-customizations/borg-backup/backup.conf"
+
+    rm -f -- "$STAGE/usr/local/sbin/omv-borg-detach"
+    : > "$STAGE/usr/local/sbin/omv-borg-detach"
+    if "$PROJECT_ROOT/tools/install" --root "$STAGE" >/dev/null 2>&1; then
+        printf '%s\n' 'Installer replaced an unmanaged operator-command path' >&2
+        return 1
+    fi
     printf '%s\n' 'Static validation passed.'
 }
 

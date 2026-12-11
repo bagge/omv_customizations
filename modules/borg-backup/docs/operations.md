@@ -29,8 +29,7 @@ These are a controller PCI address and kernel ATA port, not a transient SCSI
 host number. Keep the site-specific values in the private deployment
 configuration. Before using them, verify resolution without scanning:
 
-    sudo /usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-detect \
-        --dry-run
+    sudo omv-borg-detect --dry-run
 
 Inventory can be reviewed independently:
 
@@ -69,7 +68,7 @@ other disk.
 Pruning defaults to disabled. On each disk, preview exactly what the configured
 policy would remove:
 
-    sudo /usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-prune-preview
+    sudo omv-borg-prune-preview
 
 Only after reviewing both repositories set `PRUNE_ENABLED=true`. Automated
 pruning is scoped to `${ARCHIVE_PREFIX}-*`, runs only after a successful backup,
@@ -117,18 +116,16 @@ as backup, check, prune-preview and restore operations.
 1. Confirm the last backup succeeded in journald.
 2. Preview detachment using the logical disk ID from `disks.d`:
 
-       sudo /usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-detach \
-           --confirm backup-a --dry-run
+       sudo omv-borg-detach --confirm backup-a --dry-run
 
 3. Perform the validated unmount, flush and kernel removal:
 
-       sudo /usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-detach \
-           --confirm backup-a
+       sudo omv-borg-detach --confirm backup-a
 
 4. Pull the disk only after the helper reports that it is logically detached.
 5. Insert the other disk and run the targeted detection helper:
 
-       sudo /usr/local/libexec/omv-customizations/modules/borg-backup/bin/omv-borg-detect
+       sudo omv-borg-detect
 
 6. Confirm the helper reports the expected logical disk ID and filesystem UUID.
 7. Optionally start a backup immediately rather than waiting for the timer.
