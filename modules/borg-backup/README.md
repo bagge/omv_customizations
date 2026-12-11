@@ -16,10 +16,15 @@ other disk starts a new 14-day rotation interval.
 - Retention disabled until its preview is reviewed on both repositories.
 - Journald logs, failure email, rotation reminders and atomic local state.
 - Safe restore commands that extract only to an existing empty directory.
+- Fail-closed helpers for validating and logically detaching a backup disk, and
+  for rescanning exactly one configured PCI/ATA bay after insertion.
 - Mock-based tests that require neither Borg nor real block devices.
 
 The module does not format disks, initialize repositories, repair corruption,
 install Borg, edit OMV's configuration database, or enable its own timers.
+
+The hot-plug helpers require deployment-specific PCI and ATA port values in the
+active host configuration. The shipped example deliberately leaves them blank.
 
 ## Supported Borg version
 

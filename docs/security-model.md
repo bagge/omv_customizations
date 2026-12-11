@@ -19,3 +19,8 @@ The timer never formats, partitions, initializes, repairs, breaks locks, deletes
 repositories or chooses an unknown disk. Borg `check --repair` is deliberately
 absent from all automation.
 
+The manual hot-plug helpers use the same operation lock and repository identity
+checks. Logical detachment requires the operator to confirm the configured disk
+ID. Detection scans only one unambiguously resolved PCI/ATA port; it does not
+scan every storage controller or depend on transient SCSI host numbers.
+

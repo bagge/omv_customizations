@@ -49,18 +49,27 @@ make_mock() {
 }
 
 test_backup_with_mock_disk() {
-    local temporary config state runtime mocks device source repo_id uuid
+    local temporary config state runtime mocks device source repo_id uuid sysfs scan watcher
     temporary=$(mktemp -d)
     config=$temporary/config
     state=$temporary/state
     runtime=$temporary/run
     mocks=$temporary/mocks
+    sysfs=$temporary/sys
     device=$temporary/backup-device
     source=$temporary/source
     repo_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     uuid=11111111-2222-3333-4444-555555555555
     mkdir -p "$config/disks.d" "$config/sources.d" "$config/patterns" \
-        "$config/hooks/pre.d" "$config/hooks/post.d" "$mocks" "$source"
+        "$config/hooks/pre.d" "$config/hooks/post.d" "$mocks" "$source" \
+        "$sysfs/devices/pci0000:00/0000:00:12.0/ata2/host9" \
+        "$sysfs/class/scsi_host/host9" \
+        "$sysfs/class/block/backup-device/device" \
+        "$sysfs/class/block/backup-device/holders"
+    ln -s "$sysfs/devices/pci0000:00/0000:00:12.0/ata2/host9" \
+        "$sysfs/class/scsi_host/host9/device"
+    scan=$sysfs/class/scsi_host/host9/scan
+    touch "$scan" "$sysfs/class/block/backup-device/device/delete"
     touch "$device"
     printf 'test passphrase\n' > "$temporary/passphrase"
     chmod 600 "$temporary/passphrase"
@@ -71,6 +80,9 @@ test_backup_with_mock_disk() {
         -e "s|PATTERN_DIR=.*|PATTERN_DIR=$config/patterns|" \
         -e "s|HOOK_DIR=.*|HOOK_DIR=$config/hooks|" \
         -e 's|INVENTORY_ENABLED=true|INVENTORY_ENABLED=false|' \
+        -e 's|HOTPLUG_CONTROLLER_PCI=.*|HOTPLUG_CONTROLLER_PCI=0000:00:12.0|' \
+        -e 's|HOTPLUG_ATA_PORT=.*|HOTPLUG_ATA_PORT=ata2|' \
+        -e 's|HOTPLUG_SETTLE_SECONDS=.*|HOTPLUG_SETTLE_SECONDS=2|' \
         -e "s|SENDMAIL_PATH=.*|SENDMAIL_PATH=$mocks/sendmail|" \
         "$PROJECT_ROOT/modules/borg-backup/config/backup.conf.example" > "$config/backup.conf"
     printf '%s\n' "$source" > "$config/sources.d/data.list"
@@ -90,6 +102,7 @@ test_backup_with_mock_disk() {
     make_mock "$mocks/blkid" \
         'case "$*" in *"-s UUID"*) printf "%s\\n" "${MOCK_UUID:?}" ;; *"-s TYPE"*) echo ext4 ;; esac'
     make_mock "$mocks/lsblk" \
+        'if [[ $* == *"--output PKNAME"* ]]; then exit 0; fi' \
         'last=${!#}; if [[ $last == /dev/source ]]; then echo /dev/source; else printf "%s\\n" "$last"; fi'
     make_mock "$mocks/findmnt" \
         'args="$*"' \
@@ -102,18 +115,22 @@ test_backup_with_mock_disk() {
     make_mock "$mocks/umount" 'exit 0'
     make_mock "$mocks/df" 'printf "Use%%\\n5%%\\n"'
     make_mock "$mocks/sendmail" 'cat >> "${MOCK_MAIL:?}"'
+    make_mock "$mocks/blockdev" 'printf "%s\\n" "$*" >> "${MOCK_BLOCKDEV_LOG:?}"'
+    make_mock "$mocks/udevadm" 'exit 0'
 
     export PATH="$mocks:$PATH"
     export OMV_CUSTOMIZATIONS_TESTING=1
     export OMV_BORG_CONFIG_DIR=$config
     export OMV_BORG_STATE_DIR=$state
     export OMV_BORG_RUNTIME_DIR=$runtime
+    export OMV_BORG_SYSFS_ROOT=$sysfs
     export MOCK_LOG=$temporary/borg.log
     export MOCK_MAIL=$temporary/mail.log
     export MOCK_REPO_ID=$repo_id
     export MOCK_UUID=$uuid
     export MOCK_DEVICE=$device
     export MOCK_MOUNTPOINT=$runtime/mount
+    export MOCK_BLOCKDEV_LOG=$temporary/blockdev.log
 
     "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-backup" --dry-run
     assert_contains "$MOCK_LOG" '--dry-run'
@@ -124,6 +141,44 @@ test_backup_with_mock_disk() {
     assert_file "$state/disks/backup-a/last-success"
     assert_contains "$MOCK_LOG" 'create'
     assert_not_file "$MOCK_MAIL"
+
+    if "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-detach" --confirm backup-b; then
+        fail "detach accepted the wrong confirmed disk ID"
+    fi
+    assert_not_file "$MOCK_BLOCKDEV_LOG"
+
+    touch "$sysfs/class/block/backup-device/holders/active-holder"
+    if "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-detach" --confirm backup-a; then
+        fail "detach accepted a disk with an active block holder"
+    fi
+    assert_not_file "$MOCK_BLOCKDEV_LOG"
+    rm -f -- "$sysfs/class/block/backup-device/holders/active-holder"
+
+    "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-detach" --confirm backup-a
+    assert_contains "$MOCK_BLOCKDEV_LOG" '--flushbufs'
+    assert_contains "$sysfs/class/block/backup-device/device/delete" '1'
+
+    rm -f -- "$device"
+    : > "$scan"
+    (
+        while [[ ! -s $scan ]]; do sleep 0.05; done
+        touch "$device"
+    ) &
+    watcher=$!
+    "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-detect"
+    wait "$watcher"
+    assert_contains "$scan" '- - -'
+
+    mkdir -p "$sysfs/devices/pci0000:00/0000:00:12.0/ata2/host10" \
+        "$sysfs/class/scsi_host/host10"
+    ln -s "$sysfs/devices/pci0000:00/0000:00:12.0/ata2/host10" \
+        "$sysfs/class/scsi_host/host10/device"
+    touch "$sysfs/class/scsi_host/host10/scan"
+    if "$PROJECT_ROOT/modules/borg-backup/bin/omv-borg-detect" --dry-run; then
+        fail "ambiguous hot-plug SCSI hosts were accepted"
+    fi
+    rm -rf -- "$sysfs/class/scsi_host/host10" \
+        "$sysfs/devices/pci0000:00/0000:00:12.0/ata2/host10"
 
     cp "$config/disks.d/backup-a.conf" "$config/disks.d/backup-b.conf"
     sed -i 's/DISK_ID=backup-a/DISK_ID=backup-b/' "$config/disks.d/backup-b.conf"

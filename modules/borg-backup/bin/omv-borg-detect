@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+DRY_RUN=false
+
+usage() {
+    printf 'Usage: %s [--dry-run]\n' "$(basename -- "$0")"
+}
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    unmount_backup_disk || result=1
+    exit "$result"
+}
+trap cleanup EXIT
+
+main() {
+    while (($#)); do
+        case $1 in
+            --dry-run) DRY_RUN=true ;;
+            -h|--help) usage; return 0 ;;
+            *) usage >&2; fatal "Unknown argument: $1" ;;
+        esac
+        shift
+    done
+    require_root
+    load_main_config
+    require_command readlink
+    require_command udevadm
+
+    mkdir -p -- "$STATE_DIR" "$RUNTIME_DIR"
+    exec 8> "$STATE_DIR/operation.lock"
+    flock -n 8 || fatal "Another Borg operation is already running"
+
+    local scan_path count deadline
+    scan_path=$(resolve_hotplug_scan_path)
+    log INFO "Resolved backup bay to $scan_path"
+    if [[ $DRY_RUN == true ]]; then
+        log INFO "Dry-run: would scan only $HOTPLUG_CONTROLLER_PCI/$HOTPLUG_ATA_PORT"
+        return 0
+    fi
+
+    count=$(configured_disk_count)
+    ((count <= 1)) || fatal "Multiple configured backup disks are already visible"
+    if ((count == 0)); then
+        printf '%s\n' '- - -' > "$scan_path"
+        udevadm settle --timeout="$HOTPLUG_SETTLE_SECONDS" || \
+            log WARN "udev did not settle within $HOTPLUG_SETTLE_SECONDS seconds"
+
+        deadline=$((SECONDS + HOTPLUG_SETTLE_SECONDS))
+        while ((SECONDS < deadline)); do
+            count=$(configured_disk_count)
+            ((count <= 1)) || fatal "Multiple configured backup disks appeared after the scan"
+            ((count == 1)) && break
+            sleep 1
+        done
+        ((count == 1)) || fatal \
+            "No configured backup disk appeared within $HOTPLUG_SETTLE_SECONDS seconds"
+    else
+        log INFO "A configured backup disk is already visible; validating it without another scan"
+    fi
+
+    prepare_repository false
+    unmount_backup_disk
+    log INFO "Detected and validated backup disk $DISK_ID ($FS_UUID)"
+}
+
+main "$@"

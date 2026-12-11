@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../../.." && pwd)
+. "$PROJECT_ROOT/lib/shell/common.sh"
+. "$SCRIPT_DIR/../lib/runtime.sh"
+
+CONFIRMED_DISK=
+DRY_RUN=false
+
+usage() {
+    printf 'Usage: %s --confirm DISK_ID [--dry-run]\n' "$(basename -- "$0")"
+}
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    unmount_backup_disk || result=1
+    exit "$result"
+}
+trap cleanup EXIT
+
+main() {
+    while (($#)); do
+        case $1 in
+            --confirm)
+                (($# >= 2)) || fatal "--confirm requires a disk ID"
+                CONFIRMED_DISK=$2
+                shift
+                ;;
+            --dry-run) DRY_RUN=true ;;
+            -h|--help) usage; return 0 ;;
+            *) usage >&2; fatal "Unknown argument: $1" ;;
+        esac
+        shift
+    done
+    [[ -n $CONFIRMED_DISK ]] || { usage >&2; fatal "A configured disk ID must be confirmed"; }
+    require_safe_id CONFIRMED_DISK "$CONFIRMED_DISK"
+    require_root
+    load_main_config
+    require_command blockdev
+    require_command readlink
+    require_command udevadm
+
+    mkdir -p -- "$STATE_DIR" "$RUNTIME_DIR"
+    exec 8> "$STATE_DIR/operation.lock"
+    flock -n 8 || fatal "Another Borg operation is already running"
+
+    prepare_repository false
+    [[ $DISK_ID == "$CONFIRMED_DISK" ]] || \
+        fatal "Connected disk is $DISK_ID, not confirmed disk $CONFIRMED_DISK"
+
+    local whole whole_name delete_path
+    whole=$(resolve_whole_disk)
+    whole_name=$(basename -- "$whole")
+    delete_path=$SYSFS_ROOT/class/block/$whole_name/device/delete
+    [[ -e $delete_path ]] || fatal "Kernel delete control not found for $whole"
+
+    unmount_backup_disk
+    verify_whole_disk_unused "$whole"
+    log INFO "Validated $DISK_ID on $whole; repository is unmounted and unused"
+
+    if [[ $DRY_RUN == true ]]; then
+        log INFO "Dry-run: would flush $whole and write to $delete_path"
+        return 0
+    fi
+
+    blockdev --flushbufs "$whole"
+    printf '1\n' > "$delete_path"
+
+    if [[ ${OMV_CUSTOMIZATIONS_TESTING:-0} != 1 ]]; then
+        local deadline=$((SECONDS + 10))
+        while [[ -e $SYSFS_ROOT/class/block/$whole_name && $SECONDS -lt $deadline ]]; do
+            sleep 1
+        done
+        [[ ! -e $SYSFS_ROOT/class/block/$whole_name ]] || \
+            fatal "Kernel still reports $whole after the delete request; do not pull it"
+        udevadm settle --timeout=10 || true
+        [[ ! -e $DEVICE_PATH ]] || fatal "Configured device path still exists; do not pull the disk"
+    fi
+
+    log INFO "Disk $DISK_ID is logically detached and may now be physically removed"
+}
+
+main "$@"

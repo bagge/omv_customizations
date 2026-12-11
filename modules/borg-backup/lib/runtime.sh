@@ -4,6 +4,7 @@ CONFIG_DIR=${OMV_BORG_CONFIG_DIR:-/etc/omv-customizations/borg-backup}
 STATE_DIR=${OMV_BORG_STATE_DIR:-/var/lib/omv-customizations/borg-backup}
 RUNTIME_DIR=${OMV_BORG_RUNTIME_DIR:-/run/omv-customizations/borg-backup}
 MAIN_CONFIG=${OMV_BORG_MAIN_CONFIG:-$CONFIG_DIR/backup.conf}
+SYSFS_ROOT=${OMV_BORG_SYSFS_ROOT:-/sys}
 MOUNTPOINT=$RUNTIME_DIR/mount
 MOUNTED_BY_US=false
 SELECTED_DISK_CONFIG=
@@ -36,6 +37,9 @@ load_main_config() {
     ROTATION_DAYS=$(config_get "$MAIN_CONFIG" ROTATION_DAYS 14)
     REMINDER_REPEAT_DAYS=$(config_get "$MAIN_CONFIG" REMINDER_REPEAT_DAYS 1)
     CHECK_MAX_DURATION=$(config_get "$MAIN_CONFIG" CHECK_MAX_DURATION 1800)
+    HOTPLUG_CONTROLLER_PCI=$(config_get "$MAIN_CONFIG" HOTPLUG_CONTROLLER_PCI '')
+    HOTPLUG_ATA_PORT=$(config_get "$MAIN_CONFIG" HOTPLUG_ATA_PORT '')
+    HOTPLUG_SETTLE_SECONDS=$(config_get "$MAIN_CONFIG" HOTPLUG_SETTLE_SECONDS 30)
     MAIL_TO=$(config_get "$MAIN_CONFIG" MAIL_TO '')
     MAIL_FROM=$(config_get "$MAIN_CONFIG" MAIL_FROM '')
     MAIL_ON_SUCCESS=$(config_get "$MAIN_CONFIG" MAIL_ON_SUCCESS false)
@@ -48,10 +52,19 @@ load_main_config() {
     local numeric
     for numeric in KEEP_DAILY KEEP_WEEKLY KEEP_MONTHLY KEEP_YEARLY \
         COMPACT_INTERVAL_DAYS MIN_FREE_PERCENT ROTATION_DAYS REMINDER_REPEAT_DAYS \
-        CHECK_MAX_DURATION; do
+        CHECK_MAX_DURATION HOTPLUG_SETTLE_SECONDS; do
         require_uint "$numeric" "${!numeric}"
     done
     (( MIN_FREE_PERCENT < 100 )) || fatal "MIN_FREE_PERCENT must be below 100"
+    (( HOTPLUG_SETTLE_SECONDS > 0 && HOTPLUG_SETTLE_SECONDS <= 300 )) || \
+        fatal "HOTPLUG_SETTLE_SECONDS must be between 1 and 300"
+    if [[ -n $HOTPLUG_CONTROLLER_PCI || -n $HOTPLUG_ATA_PORT ]]; then
+        [[ $HOTPLUG_CONTROLLER_PCI =~ ^[[:xdigit:]]{4}:[[:xdigit:]]{2}:[[:xdigit:]]{2}\.[0-7]$ ]] || \
+            fatal "HOTPLUG_CONTROLLER_PCI must use DDDD:BB:SS.F notation"
+        [[ $HOTPLUG_ATA_PORT =~ ^ata[0-9]+$ ]] || \
+            fatal "HOTPLUG_ATA_PORT must look like ata2"
+        HOTPLUG_CONTROLLER_PCI=${HOTPLUG_CONTROLLER_PCI,,}
+    fi
     [[ $BORG_COMMAND == /* ]] || fatal "BORG_COMMAND must be an absolute path"
 }
 
@@ -126,6 +139,75 @@ require_runtime_dependencies() {
         require_command "$command_name"
     done
     [[ -x $BORG_COMMAND ]] || fatal "Borg executable not found: $BORG_COMMAND"
+}
+
+configured_disk_count() {
+    local disk_dir=$CONFIG_DIR/disks.d file count=0
+    [[ -d $disk_dir ]] || fatal "Disk configuration directory not found: $disk_dir"
+    shopt -s nullglob
+    local files=("$disk_dir"/*.conf)
+    shopt -u nullglob
+    ((${#files[@]} > 0)) || fatal "No active disk configurations found in $disk_dir"
+    for file in "${files[@]}"; do
+        disk_config_load "$file"
+        device_is_available "$DEVICE_PATH" && ((count += 1))
+    done
+    printf '%s' "$count"
+}
+
+resolve_hotplug_scan_path() {
+    [[ -n $HOTPLUG_CONTROLLER_PCI && -n $HOTPLUG_ATA_PORT ]] || \
+        fatal "Hot-plug controller and ATA port are not configured"
+    local host resolved count=0 selected=
+    shopt -s nullglob
+    local hosts=("$SYSFS_ROOT"/class/scsi_host/host*)
+    shopt -u nullglob
+    for host in "${hosts[@]}"; do
+        [[ -e $host/device && -e $host/scan ]] || continue
+        resolved=$(readlink -f -- "$host/device")
+        if [[ ${resolved,,} == *"/$HOTPLUG_CONTROLLER_PCI/$HOTPLUG_ATA_PORT/"* ]]; then
+            ((count += 1))
+            selected=$host/scan
+        fi
+    done
+    ((count == 1)) || fatal \
+        "Expected one SCSI host for $HOTPLUG_CONTROLLER_PCI/$HOTPLUG_ATA_PORT; found $count"
+    printf '%s' "$selected"
+}
+
+resolve_whole_disk() {
+    local device_real parent whole
+    device_real=$(readlink -f -- "$DEVICE_PATH")
+    [[ -n $device_real ]] || fatal "Could not resolve configured device: $DEVICE_PATH"
+    parent=$(lsblk --nodeps --noheadings --raw --output PKNAME "$device_real")
+    parent=$(trim "$parent")
+    if [[ -n $parent ]]; then
+        [[ $parent == /* ]] && whole=$parent || whole=/dev/$parent
+        whole=$(readlink -f -- "$whole")
+    else
+        whole=$device_real
+    fi
+    [[ $whole == /dev/* || ${OMV_CUSTOMIZATIONS_TESTING:-0} == 1 ]] || \
+        fatal "Resolved whole-disk path is unsafe: $whole"
+    printf '%s' "$whole"
+}
+
+verify_whole_disk_unused() {
+    local whole=$1 node node_name
+    while IFS= read -r node; do
+        [[ -n $node ]] || continue
+        if findmnt --noheadings --raw --source "$node" | grep -q .; then
+            fatal "Backup disk node is still mounted: $node"
+        fi
+        node_name=$(basename -- "$node")
+        if [[ -d $SYSFS_ROOT/class/block/$node_name/holders ]]; then
+            shopt -s nullglob
+            local holders=("$SYSFS_ROOT/class/block/$node_name/holders"/*)
+            shopt -u nullglob
+            ((${#holders[@]} == 0)) || fatal "Backup disk node has active holders: $node"
+        fi
+    done < <(lsblk --noheadings --raw --paths --output NAME "$whole")
+    return 0
 }
 
 verify_borg_version() {
@@ -283,6 +365,7 @@ prepare_repository() {
     verify_disk_marker
     verify_repository
     [[ $enforce_free_space == true ]] && check_free_space
+    return 0
 }
 
 record_backup_success() {

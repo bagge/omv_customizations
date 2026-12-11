@@ -23,6 +23,12 @@ ROTATION_DAYS=14
 REMINDER_REPEAT_DAYS=1
 CHECK_MAX_DURATION=1800
 
+# Optional physical bay mapping used only by omv-borg-detect. Keep blank until
+# the controller PCI address and ATA port have been verified on the target NAS.
+HOTPLUG_CONTROLLER_PCI=
+HOTPLUG_ATA_PORT=
+HOTPLUG_SETTLE_SECONDS=30
+
 MAIL_TO=root
 MAIL_FROM=
 MAIL_ON_SUCCESS=false

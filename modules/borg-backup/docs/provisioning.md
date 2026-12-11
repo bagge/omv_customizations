@@ -18,7 +18,7 @@ The result must be at least 1.4 and below 2.0.
 Use the persistent `/dev/disk/by-id` name, serial number and capacity—not a
 transient `/dev/sdX` name:
 
-    lsblk --paths --output NAME,MODEL,SERIAL,SIZE,TYPE,FSTYPE,MOUNTPOINTS
+    lsblk --paths --output NAME,MODEL,SERIAL,SIZE,TYPE,FSTYPE,MOUNTPOINT
     smartctl --all /dev/disk/by-id/REPLACE_WITH_EXACT_DISK_ID
     smartctl --test=long /dev/disk/by-id/REPLACE_WITH_EXACT_DISK_ID
 
@@ -99,4 +99,10 @@ Finally unmount and disconnect the disk cleanly:
     umount /mnt/omv-backup-provision
 
 Repeat with independent identifiers and credentials for `backup-b`.
+
+After the active disk configuration contains the verified filesystem and
+repository IDs, use the fail-closed `omv-borg-detach` helper rather than pulling
+a SATA disk immediately after `umount`. Configure and test `omv-borg-detect` if
+the NAS requires a targeted rescan after insertion. See
+[Swapping disks](operations.md#swapping-disks).
 
