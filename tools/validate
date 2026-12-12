@@ -5,7 +5,7 @@ PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 STAGE=
 
 main() {
-    local file command_name expected_link
+    local file command_name expected_link output
     while IFS= read -r -d '' file; do
         bash -n "$file"
     done < <(find "$PROJECT_ROOT" -type f \( -name '*.sh' -o -path '*/bin/*' -o -path "$PROJECT_ROOT/tools/*" \) -print0)
@@ -32,6 +32,16 @@ main() {
         test -L "$STAGE/usr/local/sbin/$command_name"
         test "$(readlink -- "$STAGE/usr/local/sbin/$command_name")" = "$expected_link"
     done
+    "$STAGE/usr/local/sbin/omv-borg-detach" --help >/dev/null
+    "$STAGE/usr/local/sbin/omv-borg-detect" --help >/dev/null
+    "$STAGE/usr/local/sbin/omv-borg-restore" list --help >/dev/null
+    if output=$(OMV_CUSTOMIZATIONS_TESTING=1 \
+        OMV_BORG_CONFIG_DIR="$STAGE/missing-config" \
+        "$STAGE/usr/local/sbin/omv-borg-prune-preview" 2>&1); then
+        printf '%s\n' 'Prune preview unexpectedly succeeded without configuration' >&2
+        return 1
+    fi
+    [[ $output == *"$STAGE/missing-config/backup.conf"* ]]
     test -f "$STAGE/etc/systemd/system/omv-customizations-borg-backup.timer"
     test ! -e "$STAGE/etc/omv-customizations/borg-backup/backup.conf"
 
